@@ -1,0 +1,118 @@
+name: Release Preview
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.release-trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-rust:
+    name: Build Rust (${{ matrix.artifact }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: nexora-backend-rust-windows-x64.exe
+          - os: ubuntu-latest
+            artifact: nexora-backend-rust-linux-x64
+          - os: macos-15
+            artifact: nexora-backend-rust-macos-arm64
+          - os: macos-15-intel
+            artifact: nexora-backend-rust-macos-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust backend
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Package Unix binary
+        if: runner.os != 'Windows'
+        working-directory: rust
+        run: |
+          mkdir -p dist
+          cp target/release/nexora-backend-rust "dist/${{ matrix.artifact }}"
+          chmod +x "dist/${{ matrix.artifact }}"
+          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}"
+
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        working-directory: rust
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/nexora-backend-rust.exe "dist/${{ matrix.artifact }}"
+
+      - name: Upload Unix artifact
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: rust/dist/${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
+
+      - name: Upload Windows artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: rust/dist/${{ matrix.artifact }}
+          if-no-files-found: error
+
+  release:
+    name: Publish Preview Release
+    needs: build-rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        run: echo "VERSION=$(tr -d '\r\n' < .release-trigger)" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Package Node source and checksums
+        run: |
+          zip -r "release-assets/nexora-backend-node-${VERSION}.zip" \
+            node shared schema.sql config.example.env README.md LICENSE
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+      - name: Publish GitHub prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Nexora Backend v${{ env.VERSION }} (Preview)
+          prerelease: true
+          fail_on_unmatched_files: true
+          body: |
+            Nexora 自研后端双版本本地测试版，**不部署线上**，不影响 `api.nexora-ai.top`。
+
+            ## 包含
+            - **Rust 版**（原生单文件）：Windows x64、Linux x64、macOS arm64、macOS x64
+            - **Node.js 版**（源码包，Node 22.5+ 零 npm 依赖，内置 SQLite）
+            - `SHA256SUMS.txt`
+
+            ## 特性
+            - Node 与 Rust 两套独立后端，同一套接口契约
+            - 所有模型/对话请求直连 Nexora 自研引擎（OpenAI 兼容 `/v1/models`、`/v1/chat/completions`，支持 SSE 流式）
+            - 各自独立数据库文件：Node 用 SQLite，Rust 用 redb 单文件
+            - 沿用 Nexora Hub 客户端账号、设备指令与 `X-Nexora-*` 签名协议
+
+            ## 本机验收
+            - Node 版：44/44 功能检查 + 重启后 7/7 持久化检查通过
+            - Rust 版：44/44 功能检查 + 重启后 7/7 持久化检查通过
+            - 真实引擎：`llama-server.exe` + `nexora-1.5b-q4.gguf`
+            - Rust Windows 产物约 1.7 MB，仅依赖系统 DLL
+
+            详细启动方式与配置见仓库 README。

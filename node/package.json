@@ -1,0 +1,14 @@
+{
+  "name": "nexora-backend-node",
+  "version": "0.1.0-preview.1",
+  "private": true,
+  "type": "module",
+  "description": "Nexora standalone backend (Node.js 22+ built-in SQLite, zero npm dependencies)",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node ../shared/conformance.mjs"
+  }
+}
