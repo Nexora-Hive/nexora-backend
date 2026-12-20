@@ -94,6 +94,7 @@ jobs:
           tag_name: v${{ env.VERSION }}
           name: Nexora Backend v${{ env.VERSION }} (Preview)
           prerelease: true
+          files: release-assets/*
           fail_on_unmatched_files: true
           body: |
             Nexora 自研后端双版本本地测试版，**不部署线上**，不影响 `api.nexora-ai.top`。
